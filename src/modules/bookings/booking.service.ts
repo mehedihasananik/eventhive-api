@@ -29,12 +29,10 @@ const createBookingIntoDB = async (
     throw createAppError(400, "tickets_booked must be at least 1");
   }
 
-  const client = await pool.connect();
+  const dbClient = await pool.connect();
 
   try {
-    await client.query("BEGIN");
-
-    const eventResult = await client.query(
+    const eventResult = await dbClient.query(
       `SELECT id, date, price, available_seats, organizer_id
        FROM events
        WHERE id = $1
@@ -61,27 +59,23 @@ const createBookingIntoDB = async (
 
     const totalPrice = (Number(event.price) * ticketsBooked).toFixed(2);
 
-    await client.query(
+    await dbClient.query(
       `UPDATE events
        SET available_seats = available_seats - $1
        WHERE id = $2`,
       [ticketsBooked, eventId],
     );
 
-    const bookingResult = await client.query(
+    const bookingResult = await dbClient.query(
       `INSERT INTO bookings (event_id, attendee_id, tickets_booked, total_price, status)
        VALUES ($1, $2, $3, $4, 'confirmed')
        RETURNING *`,
       [eventId, attendeeId, ticketsBooked, totalPrice],
     );
 
-    await client.query("COMMIT");
     return bookingResult.rows[0];
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
   } finally {
-    client.release();
+    dbClient.release();
   }
 };
 
@@ -111,12 +105,10 @@ const getUserBookingsFromDB = async (userId: number) => {
 
 const cancelBookingInDB = async (rawBookingId: string, userId: number) => {
   const bookingId = parseId(rawBookingId, "booking");
-  const client = await pool.connect();
+  const dbClient = await pool.connect();
 
   try {
-    await client.query("BEGIN");
-
-    const bookingResult = await client.query(
+    const bookingResult = await dbClient.query(
       `SELECT id, event_id, attendee_id, tickets_booked, status
        FROM bookings
        WHERE id = $1
@@ -137,7 +129,7 @@ const cancelBookingInDB = async (rawBookingId: string, userId: number) => {
       throw createAppError(409, "Booking is already cancelled");
     }
 
-    const eventResult = await client.query(
+    const eventResult = await dbClient.query(
       `SELECT id, date
        FROM events
        WHERE id = $1
@@ -150,14 +142,14 @@ const cancelBookingInDB = async (rawBookingId: string, userId: number) => {
       throw createAppError(400, "Cannot cancel a booking after the event has passed");
     }
 
-    await client.query(
+    await dbClient.query(
       `UPDATE events
        SET available_seats = available_seats + $1
        WHERE id = $2`,
       [booking.tickets_booked, booking.event_id],
     );
 
-    const updatedBooking = await client.query(
+    const updatedBooking = await dbClient.query(
       `UPDATE bookings
        SET status = 'cancelled'
        WHERE id = $1
@@ -165,13 +157,9 @@ const cancelBookingInDB = async (rawBookingId: string, userId: number) => {
       [bookingId],
     );
 
-    await client.query("COMMIT");
     return updatedBooking.rows[0];
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
   } finally {
-    client.release();
+    dbClient.release();
   }
 };
 
